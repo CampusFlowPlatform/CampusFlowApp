@@ -135,6 +135,8 @@ fun displayTime(value: String?): String {
     return format.format(java.util.Date(millis))
 }
 
+fun decimal(value: Double) = String.format(Locale.CHINA, "%.1f", value)
+
 fun nowIso(): String {
     val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
     format.timeZone = TimeZone.getTimeZone("UTC")

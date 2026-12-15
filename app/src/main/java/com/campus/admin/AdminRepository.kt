@@ -11,6 +11,7 @@ interface AdminRepository {
     suspend fun load(page: AdminPage, filters: Map<String, String>, number: Int): AdminResult
     suspend fun mutate(editor: AdminEditor)
     suspend fun account(id: Long): AdminRow
+    suspend fun space(id: Long): AdminRow
     suspend fun hardware(id: Long): AdminRow
 }
 
@@ -50,6 +51,13 @@ class HttpAdminRepository(private val client: HttpAuthRepository) : AdminReposit
 
     override suspend fun account(id: Long) = accountRow(JSONObject(client.api("/system/accounts/$id")))
 
+    override suspend fun space(id: Long) = withContext(Dispatchers.Default) {
+        // 管理端列表包含停用教室，用户详情接口无法用于重新加载。
+        val rows = JSONArray(client.api("/data/spaces"))
+        val latest = (0 until rows.length()).asSequence().map { rows.getJSONObject(it) }.firstOrNull { it.getLong("id") == id }
+            ?: throw com.campus.auth.ApiFailure(404, "空间不存在")
+        spaceRow(latest)
+    }
     override suspend fun hardware(id: Long) = loadHardware(client, id)
 
     override suspend fun mutate(editor: AdminEditor) {

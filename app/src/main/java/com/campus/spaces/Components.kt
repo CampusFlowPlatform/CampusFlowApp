@@ -15,7 +15,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import com.campus.ui.theme.*
-import java.util.Locale
 
 @Composable
 fun CampusPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -359,5 +358,3 @@ fun PagingFooter(loading: Boolean, hasMore: Boolean, onMore: () -> Unit) {
         else if (hasMore) TextButton(onClick = onMore) { Text("加载更多") } else Unit
     }
 }
-
-fun decimal(value: Double) = String.format(Locale.CHINA, "%.1f", value)

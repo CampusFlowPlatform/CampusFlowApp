@@ -127,7 +127,7 @@ internal fun AdminEditorDialog(model: AdminViewModel, state: AdminEditor) {
                 Text(
                     if (
                         state.action in
-                            listOf(AdminAction.Account, AdminAction.Config, AdminAction.Hardware)
+                            listOf(AdminAction.Account, AdminAction.Config, AdminAction.Hardware, AdminAction.Space)
                     )
                         "重新加载（替换输入）"
                     else "返回列表重新加载",

@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DiscoverScreen(model: CampusViewModel, listState: LazyListState) {
+fun DiscoverScreen(model: CampusViewModel, listState: LazyListState, canRecommend: Boolean) {
     var showFilters by remember { mutableStateOf(false) }
     val state = model.spaces
     LaunchedEffect(listState, model) {
@@ -34,7 +34,7 @@ fun DiscoverScreen(model: CampusViewModel, listState: LazyListState) {
     }
     PullToRefreshBox(
         isRefreshing = state.loading && state.items.isNotEmpty(),
-        onRefresh = { model.refreshSpaces(keepPages = true) },
+        onRefresh = model::refreshDiscover,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -106,6 +106,15 @@ fun DiscoverScreen(model: CampusViewModel, listState: LazyListState) {
                             },
                         )
                     }
+                }
+            }
+            if (canRecommend && model.filters.allowsRoomRecommendation) {
+                item(key = "room_recommendation") {
+                    RoomRecommendationCard(
+                        state = model.recommendation,
+                        onRequest = model::requestRoomRecommendation,
+                        onOpenRoom = model::openRecommendedRoom,
+                    )
                 }
             }
             state.error?.let { error ->

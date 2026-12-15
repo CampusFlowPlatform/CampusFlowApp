@@ -133,7 +133,7 @@ class AdminViewModel : ViewModel() {
         }
         if (action !in allowed) return
         val values = when (action) {
-            AdminAction.Space -> row?.values.orEmpty() + mapOf("coordinateConfirmed" to if (row?.value("coordinateSystem") == "GCJ02") "true" else "false")
+            AdminAction.Space -> requireNotNull(row).spaceEditor().values
             AdminAction.CreateSpace -> AssetRules.spaceDefaults
             AdminAction.Hardware -> row?.values.orEmpty()
             AdminAction.CreateHardware -> AssetRules.hardwareDefaults
@@ -168,7 +168,7 @@ class AdminViewModel : ViewModel() {
         val state = editor ?: return
         val repo = repository ?: return
         if (state.busy) return
-        if (state.action !in listOf(AdminAction.Account, AdminAction.Config, AdminAction.Hardware)) {
+        if (state.action !in listOf(AdminAction.Account, AdminAction.Config, AdminAction.Hardware, AdminAction.Space)) {
             closeEditor(force = true)
             loadJob?.cancel()
             refresh()
@@ -178,11 +178,17 @@ class AdminViewModel : ViewModel() {
         editor = state.copy(busy = true, error = null)
         writeJob = scope.launch {
             try {
-                val row = if (state.action == AdminAction.Account) repo.account(requireNotNull(state.row).id)
-                    else if (state.action == AdminAction.Hardware) repo.hardware(requireNotNull(state.row).id)
-                    else repo.load(AdminPage.Config, emptyMap(), 1).rows.single()
-                if (epoch != generation) return@launch
-                editor = AdminEditor(state.action, row, row.values, row.values)
+                val latest = if (state.action == AdminAction.Space) {
+                    state.reloadSpace(repo::space)
+                } else {
+                    val row = when (state.action) {
+                        AdminAction.Account -> repo.account(requireNotNull(state.row).id)
+                        AdminAction.Hardware -> repo.hardware(requireNotNull(state.row).id)
+                        else -> repo.load(AdminPage.Config, emptyMap(), 1).rows.single()
+                    }
+                    AdminEditor(state.action, row, row.values, row.values)
+                }
+                if (epoch == generation) editor = latest
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -226,10 +232,7 @@ class AdminViewModel : ViewModel() {
                 throw cancelled
             } catch (failure: Exception) {
                 if (epoch == generation) {
-                    val conflict = failure is ApiFailure && failure.status == 409 &&
-                        (state.action !in listOf(AdminAction.CreateAccount, AdminAction.CreateHardware, AdminAction.Space, AdminAction.CreateSpace)) &&
-                        (state.action !in listOf(AdminAction.Account, AdminAction.Hardware) || failure.code == "VERSION_CONFLICT")
-                    editor = state.copy(error = message(failure), conflict = conflict)
+                    editor = state.copy(error = message(failure), conflict = state.isVersionConflict(failure))
                 }
             }
         }
@@ -241,4 +244,27 @@ class AdminViewModel : ViewModel() {
     }
 
     override fun onCleared() { scope.cancel() }
+}
+
+internal fun AdminRow.spaceEditor(): AdminEditor {
+    val fields = values + ("coordinateConfirmed" to (value("coordinateSystem") == "GCJ02").toString())
+    return AdminEditor(AdminAction.Space, this, fields, fields)
+}
+
+// 容量与硬件读数也可能返回 409，只有版本冲突才锁定空间草稿。
+internal fun AdminEditor.isVersionConflict(failure: Exception): Boolean {
+    if (failure !is ApiFailure || failure.status != 409) return false
+    return when (action) {
+        AdminAction.Space -> failure.code == "SPACE_VERSION_CONFLICT"
+        AdminAction.Account, AdminAction.Hardware -> failure.code == "VERSION_CONFLICT"
+        AdminAction.CreateAccount, AdminAction.CreateHardware, AdminAction.CreateSpace -> false
+        else -> true
+    }
+}
+
+internal suspend fun AdminEditor.reloadSpace(load: suspend (Long) -> AdminRow): AdminEditor {
+    val id = requireNotNull(row).id
+    val latest = load(id)
+    check(latest.id == id) { "空间编号不一致，请重试" }
+    return latest.spaceEditor()
 }

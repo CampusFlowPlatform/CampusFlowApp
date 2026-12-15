@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.net.URI
 
 plugins {
     alias(libs.plugins.android.application)
@@ -14,6 +15,21 @@ val amapAndroidKey = providers.gradleProperty("AMAP_ANDROID_KEY")
     .orElse(providers.environmentVariable("AMAP_ANDROID_KEY"))
     .orElse(localProperties.getProperty("amap.android.key", ""))
 
+// 构建类型单独配置，避免调试环境覆盖发布地址。
+fun backendUrl(key: String): String {
+    val configured = providers.gradleProperty(key).orElse(providers.environmentVariable(key))
+    val value = if (key == "TEST_BACKEND_BASE_URL") {
+        requireNotNull(configured.orNull) { "测试构建必须指定 TEST_BACKEND_BASE_URL" }
+    } else configured.orElse(localProperties.getProperty(key, "https://139.159.155.248")).get()
+    val url = value.trim().trimEnd('/')
+    val uri = URI(url)
+    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.rawQuery == null && uri.rawFragment == null && uri.rawPath.isEmpty()) {
+        "$key 必须为 HTTPS 服务根地址"
+    }
+    return "\"$url\""
+}
+
 android {
     namespace = "com.campus"
     compileSdk {
@@ -28,7 +44,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("String", "BACKEND_BASE_URL", "\"https://139.159.155.248\"")
 
         manifestPlaceholders["AMAP_ANDROID_KEY"] = amapAndroidKey.get()
 
@@ -36,7 +51,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            val testServer = providers.gradleProperty("testBackend").orNull == "true"
+            val key = if (testServer) "TEST_BACKEND_BASE_URL" else "DEBUG_BACKEND_BASE_URL"
+            buildConfigField("String", "BACKEND_BASE_URL", backendUrl(key))
+        }
         release {
+            buildConfigField("String", "BACKEND_BASE_URL", backendUrl("RELEASE_BACKEND_BASE_URL"))
             optimization {
                 enable = false
             }
@@ -63,6 +84,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

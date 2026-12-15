@@ -22,9 +22,9 @@ class AuthValidationTest {
         assertNotNull(AuthValidation.password("1234567"))
     }
 
-    @Test fun authenticationTargetsTheCloudBackendWithoutAPreselectedAccount() {
+    @Test fun authenticationTargetsConfiguredBackendWithoutAPreselectedAccount() {
         val initial = AuthState()
-        assertEquals("https://139.159.155.248", BuildConfig.BACKEND_BASE_URL)
+        assertEquals("https", java.net.URI(BuildConfig.BACKEND_BASE_URL).scheme)
         assertEquals("", initial.username)
         assertEquals("", initial.password)
         assertNull(initial.account)

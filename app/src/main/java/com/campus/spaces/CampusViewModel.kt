@@ -10,6 +10,15 @@ import kotlinx.coroutines.*
 
 enum class CampusTab { Discover, Reviews, Management, Profile }
 
+internal sealed interface RecommendationUi {
+    data object Idle : RecommendationUi
+    data object Loading : RecommendationUi
+    data object Empty : RecommendationUi
+    data object Expired : RecommendationUi
+    data class Ready(val result: RecommendedRoom) : RecommendationUi
+    data class Error(val message: String) : RecommendationUi
+}
+
 data class PagedUi<T>(
     val items: List<T> = emptyList(), val total: Int = 0, val page: Int = 0,
     val loading: Boolean = false, val error: String? = null,
@@ -56,6 +65,13 @@ class CampusViewModel : ViewModel() {
         private set
     var nowElapsed by mutableLongStateOf(SystemClock.elapsedRealtime())
         private set
+    private var recommendationState by mutableStateOf<RecommendationUi>(RecommendationUi.Idle)
+    internal val recommendation by derivedStateOf(structuralEqualityPolicy()) {
+        val state = recommendationState
+        if (state is RecommendationUi.Ready && nowElapsed > state.result.validThroughElapsed)
+            RecommendationUi.Expired else state
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var repository: CampusRepository? = null
     private var session: String? = null
@@ -66,6 +82,7 @@ class CampusViewModel : ViewModel() {
     private var publicJob: Job? = null
     private var editorJob: Job? = null
     private var searchJob: Job? = null
+    private var recommendationJob: Job? = null
 
     fun attach(account: CampusAccount, client: HttpAuthRepository) {
         val key = account.username + "|" + client.hashCode()
@@ -79,6 +96,7 @@ class CampusViewModel : ViewModel() {
     fun clear() {
         generation++
         listOf(spaceJob, detailJob, reviewJob, publicJob, editorJob, searchJob).forEach { it?.cancel() }
+        clearRecommendation()
         repository = null
         session = null
         spaces = PagedUi()
@@ -120,6 +138,7 @@ class CampusViewModel : ViewModel() {
 
     fun search(value: String) {
         filters = filters.copy(name = value.take(120))
+        clearRecommendation()
         searchJob?.cancel()
         spaceJob?.cancel()
         spaces = PagedUi(loading = filters.hasLocation)
@@ -134,6 +153,7 @@ class CampusViewModel : ViewModel() {
     fun applyFilters(value: SpaceFilters) {
         searchJob?.cancel()
         spaceJob?.cancel()
+        if (value != filters) clearRecommendation()
         filters = value
         spaces = PagedUi()
         refreshSpaces()
@@ -170,6 +190,47 @@ class CampusViewModel : ViewModel() {
     }
 
     fun loadMoreSpaces() = refreshSpaces(append = true)
+
+    internal fun refreshDiscover() {
+        refreshSpaces(keepPages = true)
+        if (recommendationState != RecommendationUi.Idle) requestRoomRecommendation()
+    }
+
+    internal fun requestRoomRecommendation() {
+        val repo = repository ?: return
+        val snapshot = filters
+        if (!snapshot.allowsRoomRecommendation || recommendationJob?.isActive == true) return
+        val epoch = generation
+        recommendationState = RecommendationUi.Loading
+        recommendationJob = scope.launch {
+            try {
+                val result = repo.loadRoomRecommendation(snapshot)
+                // 筛选、评价或账号变更后取消旧请求，防止已失效的推荐覆盖当前界面。
+                ensureActive()
+                if (epoch == generation && snapshot == filters) {
+                    tick()
+                    recommendationState = result?.let { RecommendationUi.Ready(it) } ?: RecommendationUi.Empty
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                ensureActive()
+                if (epoch == generation && snapshot == filters)
+                    recommendationState = RecommendationUi.Error(messageFor(failure))
+            }
+        }
+    }
+
+    internal fun openRecommendedRoom(roomId: Long) {
+        tick()
+        val current = recommendation as? RecommendationUi.Ready ?: return
+        if (current.result.room.id == roomId) openDetail(roomId)
+    }
+
+    private fun clearRecommendation() {
+        recommendationJob?.cancel()
+        recommendationState = RecommendationUi.Idle
+    }
 
     fun openDetail(id: Long) {
         selectedId = id
@@ -323,6 +384,7 @@ class CampusViewModel : ViewModel() {
                 val saved = if (withdraw) repo.withdrawReview(value.spaceId, value.review?.version ?: 0)
                     else repo.saveReview(value.spaceId, value.environment, value.facility, value.content, value.review?.version ?: 0)
                 if (epoch == generation && editor?.spaceId == value.spaceId) {
+                    clearRecommendation()
                     editor = value.copy(review = saved, environment = saved.environment, facility = saved.facility,
                         content = saved.content, busy = false, confirmWithdraw = false,
                         notice = if (withdraw) "评价已撤回，不再公开或参与均分" else "评价已提交，等待审核")

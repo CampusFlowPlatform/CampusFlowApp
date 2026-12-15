@@ -4,17 +4,18 @@ import com.campus.auth.HttpAuthRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
-interface CampusRepository {
+internal interface CampusRepository {
     suspend fun spaces(filters: SpaceFilters, page: Int, pageSize: Int): CampusPage<SpaceCard>
     suspend fun detail(id: Long, filters: SpaceFilters): SpaceCard
     suspend fun publicReviews(id: Long, page: Int): CampusPage<PublicReview>
     suspend fun ownReview(id: Long): OwnReview
-    suspend fun myReviews(status: String, page: Int): CampusPage<MyReview>
+    suspend fun myReviews(status: String, page: Int, pageSize: Int = PAGE_SIZE): CampusPage<MyReview>
+    suspend fun studyPreferences(): List<PreferenceEvidence>
     suspend fun saveReview(id: Long, environment: Int, facility: Int, content: String, version: Long): MyReview
     suspend fun withdrawReview(id: Long, version: Long): MyReview
 }
 
-class HttpCampusRepository(private val client: HttpAuthRepository) : CampusRepository {
+internal class HttpCampusRepository(private val client: HttpAuthRepository) : CampusRepository {
     override suspend fun spaces(filters: SpaceFilters, page: Int, pageSize: Int) =
         parsePage(JSONObject(client.api("/spaces?" + filters.query(page, pageSize))), ::parseCard)
 
@@ -33,9 +34,23 @@ class HttpCampusRepository(private val client: HttpAuthRepository) : CampusRepos
         return OwnReview(data.optJSONObject("review")?.let(::parseReview), data.getBoolean("spaceEnabled"))
     }
 
-    override suspend fun myReviews(status: String, page: Int) =
+    override suspend fun myReviews(status: String, page: Int, pageSize: Int) =
         parsePage(JSONObject(client.api("/user/reviews?status=" + status + "&page=" + page +
-            "&pageSize=" + PAGE_SIZE)), ::parseReview)
+            "&pageSize=" + pageSize)), ::parseReview)
+
+    override suspend fun studyPreferences(): List<PreferenceEvidence> {
+        val items = JSONObject(client.api("/user/recommendation-profile")).getJSONArray("preferences")
+        return (0 until items.length()).mapNotNull { index ->
+            val item = items.getJSONObject(index)
+            val aspect = StudyAspect.entries.find { it.name == item.optString("aspect") } ?: return@mapNotNull null
+            val strength = item.optInt("strength").takeIf { it in 1..5 } ?: return@mapNotNull null
+            when (item.optString("direction")) {
+                "PREFER" -> PreferenceEvidence(aspect, liking = strength, aversion = 0)
+                "AVOID" -> PreferenceEvidence(aspect, liking = 0, aversion = strength)
+                else -> null
+            }
+        }.distinctBy { it.aspect }
+    }
 
     override suspend fun saveReview(id: Long, environment: Int, facility: Int, content: String, version: Long) =
         parseReview(JSONObject(client.api("/user/reviews/" + id, "PUT", JSONObject()

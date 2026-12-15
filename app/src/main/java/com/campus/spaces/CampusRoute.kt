@@ -129,7 +129,7 @@ fun CampusRoute(
             else
                 Crossfade(targetState = model.tab, label = "campusTab") { tab ->
                     when (tab) {
-                        CampusTab.Discover -> DiscoverScreen(model, spacesScroll)
+                        CampusTab.Discover -> DiscoverScreen(model, spacesScroll, canRecommend = account.role == "USER")
                         CampusTab.Reviews -> ReviewsScreen(model, reviewsScroll)
                         CampusTab.Management -> AdminScreen(admin, account.role)
                         CampusTab.Profile -> ProfileScreen(auth)

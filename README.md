@@ -6,7 +6,7 @@ Kotlin + Jetpack Compose + Material 3 客户端。所有业务仅访问实际 Sp
 
 ## 云端连接
 
-App 在每次启动时固定使用 `https://139.159.155.248`。安装后直接使用真实账号登录。
+App 默认使用 `https://139.159.155.248`。安装后直接使用真实账号登录。
 
 Cookie 与 CSRF 由 HttpAuthRepository 管理，登录后刷新 CSRF；401 返回登录，403 显示权限错误。会话与密码不持久化，进程结束后重新登录。
 
@@ -24,7 +24,7 @@ Cookie 与 CSRF 由 HttpAuthRepository 管理，登录后刷新 CSRF；401 返�
 
 地图和搜索使用高德 Android SDK，包含 350ms 搜索防抖、超时与重试、空结果、地图加载失败提示、逆地理编码及生命周期释放。控制台需绑定包名 `com.campus` 与部署电脑实际使用的调试、发布签名 SHA1。2026-11-04 修正 Key 绑定后，真实地址搜索、地图渲染和模拟器定位选点测试通过。验收测试为 `OriginPickerTest`，不写数据库；模拟器需使用支持高德原生库的 ARM 兼容模式。
 
-评价、审核、账号和配置使用 expectedVersion；硬件编辑使用 version。冲突保留草稿并要求显式重新加载。每个空间最多绑定一台设备，包括停用设备；有上传历史后不可换绑或解绑。空间接口当前没有版本控制，与 Web 契约一致。
+评价、审核、账号和配置使用 expectedVersion；空间与硬件编辑使用 version。冲突保留草稿并要求显式重新加载。每个空间最多绑定一台设备，包括停用设备；有上传历史后不可换绑或解绑。创建空间不传版本。编辑时提交打开表单时的版本，遇到 SPACE_VERSION_CONFLICT 时保留草稿并锁定保存，点击「重新加载（替换输入）」后按编号读取最新资料。
 
 ## 高德 Key
 
@@ -49,3 +49,7 @@ AuthFlowTest 的三个界面测试不写数据库，可独立执行。AdminFlowT
 筛选、评价与管理编辑使用底部弹层；保留关闭草稿确认、请求锁定、版本冲突重载和异常重试。搜索起点置于筛选顶部，不恢复默认假坐标，不增加演示数据。真实 HTTP 仓库及后端接口保持原有契约。
 
 验证：assembleDebug、assembleDebugAndroidTest、23 项单元测试与 3 项认证界面测试通过。ExpressiveUiTest 使用既有真实管理员，覆盖浅色、深色、320dp 小屏/1.3 倍字体、筛选弹层、概况读取和配置草稿保护，未向数据库保存测试修改。实际截图保存在 app/build/validation/expressive-*.png。详情与评价的重构已编译，但当前真实库无空间与评价，未对有数据状态进行端到端界面验收。
+
+## Android 构建环境
+
+调试和发布分别读取 DEBUG_BACKEND_BASE_URL 和 RELEASE_BACKEND_BASE_URL，优先级依次为 Gradle 属性、环境变量、local.properties，未配置时沿用原云服务。地址使用 HTTPS 根地址，允许端口。测试服务器使用独立环境变量 `TEST_BACKEND_BASE_URL`，执行 `gradlew.bat -PtestBackend=true :app:assembleDebug`。该选项仅切换调试包，缺少测试地址时构建会停止，避免误连正式服务。
