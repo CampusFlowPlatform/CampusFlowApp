@@ -53,3 +53,21 @@ AuthFlowTest 的三个界面测试不写数据库，可独立执行。AdminFlowT
 ## Android 构建环境
 
 调试和发布分别读取 DEBUG_BACKEND_BASE_URL 和 RELEASE_BACKEND_BASE_URL，优先级依次为 Gradle 属性、环境变量、local.properties，未配置时沿用原云服务。地址使用 HTTPS 根地址，允许端口。测试服务器使用独立环境变量 `TEST_BACKEND_BASE_URL`，执行 `gradlew.bat -PtestBackend=true :app:assembleDebug`。该选项仅切换调试包，缺少测试地址时构建会停止，避免误连正式服务。
+
+## APK 分发与体积回归
+
+AGP 9.2.1 自动读取 [高德保留规则](app/src/main/keepRules/rules.keep)。Release 同时启用 R8、资源精简和默认优化规则。Debug 保留调试能力。两种构建均生成 arm64-v8a、armeabi-v7a 和 universal，APK 内原生库使用 Deflate。安装时系统会提取所选 ABI 的库，需预留磁盘空间。清理构建前请把历史验收文件放到 build 目录外。
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintRelease
+python -X utf8 scripts/analyze_apk_size.py
+$release = 'app/build/outputs/apk/release'
+python -X utf8 scripts/analyze_apk_size.py "$release/app-arm64-v8a-release-unsigned.apk" --max-mb 30
+python -X utf8 scripts/analyze_apk_size.py old.apk "$release/app-universal-release-unsigned.apk" --max-growth 2 --max-mb 50
+```
+
+分析工具使用 Python 3 标准库，按十进制 MB 统计。双包模式第二个为新包，超限返回 1。自动发现模式扫描 app/build/outputs/apk 下各变体，包含测试 APK。对比时请使用相同架构、签名状态和构建类型。
+
+现代 ARM 手机优先 arm64-v8a，32 位 ARM 设备使用 armeabi-v7a。通用包保留 AndroidX 的 x86 库，高德仅有 ARM 库，模拟器需要 ARM 转译支持，建议直接安装 ARM64 包。Debug 产物位于 app/build/outputs/apk/debug/。Release 未签名，须使用原发布证书签名，核对高德 com.campus 与 SHA1 授权后分发。三个包共享版本号，发布升级时统一递增 versionCode。每次发布请在构建目录外安全归档对应的 app/build/outputs/mapping/release/mapping.txt。
+
+详见 [APK 体积与验证报告](docs/apk-size.md)。

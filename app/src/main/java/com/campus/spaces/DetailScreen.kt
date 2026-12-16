@@ -18,11 +18,8 @@ fun DetailScreen(model: CampusViewModel, canReview: Boolean) {
     val state = model.detail
     var timestampsExpanded by remember(model.selectedId) { mutableStateOf(false) }
     PullToRefreshBox(
-        isRefreshing = state.loading && state.card != null,
-        onRefresh = {
-            model.refreshDetail()
-            model.refreshPublic()
-        },
+        isRefreshing = state.phase == LoadPhase.Pull || model.published.phase == LoadPhase.Pull,
+        onRefresh = model::pullDetail,
     ) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("detail_list"),
@@ -46,9 +43,9 @@ fun DetailScreen(model: CampusViewModel, canReview: Boolean) {
                 }
             }
             state.error?.let { error ->
-                item { ErrorPanel(error, model::refreshDetail, !state.loading) }
+                item { ErrorPanel(error, model::retryDetail, !state.loading) }
             }
-            if (state.loading && state.card == null) item { LoadingCards() }
+            if (state.phase == LoadPhase.Initial) item { LoadingCards() }
             state.card?.let { card ->
                 item {
                     Surface(
@@ -167,7 +164,7 @@ fun DetailScreen(model: CampusViewModel, canReview: Boolean) {
             public.error?.let { error ->
                 item { ErrorPanel(error, { model.refreshPublic() }, !public.loading) }
             }
-            if (public.loading && public.items.isEmpty()) item { LoadingCards() }
+            if (public.phase == LoadPhase.Initial) item { LoadingCards() }
             else if (state.card != null && public.error == null && public.items.isEmpty())
                 item {
                     EmptyPanel("还没有评价", "留下你的第一份体验。", "刷新评价", { model.refreshPublic() })
@@ -194,9 +191,9 @@ fun DetailScreen(model: CampusViewModel, canReview: Boolean) {
             if (public.items.isNotEmpty())
                 item {
                     PagingFooter(
-                        public.loading,
-                        public.items.size < public.total,
-                        { model.refreshPublic(append = true) },
+                        public.phase == LoadPhase.More,
+                        public.hasMore,
+                        { model.refreshPublic(LoadPhase.More) },
                     )
                 }
         }

@@ -33,7 +33,7 @@ fun DiscoverScreen(model: CampusViewModel, listState: LazyListState, canRecommen
             }
     }
     PullToRefreshBox(
-        isRefreshing = state.loading && state.items.isNotEmpty(),
+        isRefreshing = state.phase == LoadPhase.Pull,
         onRefresh = model::refreshDiscover,
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -119,16 +119,16 @@ fun DiscoverScreen(model: CampusViewModel, listState: LazyListState, canRecommen
             }
             state.error?.let { error ->
                 item(key = "error") {
-                    ErrorPanel(error, { model.refreshSpaces(keepPages = true) }, !state.loading)
+                    ErrorPanel(error, model::retrySpaces, !state.loading)
                 }
             }
             if (!model.filters.hasLocation)
                 item(key = "set_location") {
                     EmptyPanel("发现附近空间", "", "选择起点", { showFilters = true })
                 }
-            else if (state.loading && state.items.isEmpty())
+            else if (state.phase == LoadPhase.Initial)
                 item(key = "loading") { LoadingCards() }
-            else if (!state.loading && state.items.isEmpty() && state.error == null)
+            else if (state.items.isEmpty() && state.error == null)
                 item(key = "empty") {
                     val filters = model.filters
                     val description = when {
@@ -155,14 +155,7 @@ fun DiscoverScreen(model: CampusViewModel, listState: LazyListState, canRecommen
             }
             if (state.items.isNotEmpty())
                 item(key = "footer") {
-                    if (state.items.size >= MAX_SPACE_RESULTS && state.total > MAX_SPACE_RESULTS)
-                        SupportingText("试试缩小筛选范围")
-                    else
-                        PagingFooter(
-                            state.loading,
-                            state.items.size < state.total,
-                            model::loadMoreSpaces,
-                        )
+                    PagingFooter(state.phase == LoadPhase.More, state.hasMore, model::loadMoreSpaces)
                 }
         }
     }

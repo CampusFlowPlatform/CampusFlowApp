@@ -19,17 +19,6 @@ internal sealed interface RecommendationUi {
     data class Error(val message: String) : RecommendationUi
 }
 
-data class PagedUi<T>(
-    val items: List<T> = emptyList(), val total: Int = 0, val page: Int = 0,
-    val loading: Boolean = false, val error: String? = null,
-    val receivedAt: Long = 0, val warnings: List<String> = emptyList(),
-)
-
-data class DetailUi(
-    val card: SpaceCard? = null, val loading: Boolean = false,
-    val error: String? = null, val receivedAt: Long = 0,
-)
-
 data class EditorUi(
     val spaceId: Long, val spaceName: String, val review: MyReview? = null,
     val spaceEnabled: Boolean = true, val environment: Int = 0, val facility: Int = 0,
@@ -120,7 +109,7 @@ class CampusViewModel : ViewModel() {
         published = PagedUi()
         tab = value
         if (value == CampusTab.Reviews && reviews.page == 0) refreshReviews()
-        if (value == CampusTab.Discover) refreshSpaces(keepPages = true)
+        if (value == CampusTab.Discover) refreshSpaces(LoadPhase.Poll)
     }
 
     fun tick() { nowElapsed = SystemClock.elapsedRealtime() }
@@ -128,10 +117,10 @@ class CampusViewModel : ViewModel() {
 
     fun refreshVisible() {
         if (repository == null) return
-        if (selectedId != null) refreshDetail()
+        if (selectedId != null) refreshDetail(LoadPhase.Poll)
         else when (tab) {
-            CampusTab.Discover -> refreshSpaces(keepPages = true)
-            CampusTab.Reviews -> if (editor == null) refreshReviews(keepPages = true)
+            CampusTab.Discover -> refreshSpaces(LoadPhase.Poll)
+            CampusTab.Reviews -> if (editor == null) refreshReviews(LoadPhase.Poll)
             CampusTab.Profile, CampusTab.Management -> Unit
         }
     }
@@ -141,7 +130,7 @@ class CampusViewModel : ViewModel() {
         clearRecommendation()
         searchJob?.cancel()
         spaceJob?.cancel()
-        spaces = PagedUi(loading = filters.hasLocation)
+        spaces = PagedUi(phase = if (filters.hasLocation) LoadPhase.Initial else LoadPhase.Idle)
         // 搜索防抖并取消旧请求；请求完成前复核筛选快照，避免旧结果覆盖新条件。
         searchJob = scope.launch {
             delay(400)
@@ -159,40 +148,39 @@ class CampusViewModel : ViewModel() {
         refreshSpaces()
     }
 
-    fun refreshSpaces(keepPages: Boolean = false, append: Boolean = false) {
-        if (!filters.hasLocation) return
+    private fun refreshSpaces(request: LoadPhase = LoadPhase.Initial) {
         val repo = repository ?: return
-        if (spaceJob?.isActive == true || searchJob?.isActive == true) return
-        if (append && (spaces.items.size >= spaces.total || spaces.items.size >= MAX_SPACE_RESULTS)) return
+        if (!filters.hasLocation || searchJob?.isActive == true) return
+        val old = spaces
+        if (spaceJob?.isActive == true && !old.phase.canStart(request)) return
+        if (request == LoadPhase.More && !old.hasMore) return
+        spaceJob?.cancel()
         val snapshot = filters
         val epoch = generation
-        val old = spaces
-        val page = if (append) old.page + 1 else 1
-        val size = if (keepPages) (old.page.coerceAtLeast(1) * PAGE_SIZE).coerceAtMost(MAX_SPACE_RESULTS) else PAGE_SIZE
-        spaces = spaces.copy(loading = true, error = null)
+        spaces = old.copy(phase = request, error = old.error.takeIf { request == LoadPhase.Poll })
         spaceJob = scope.launch {
             try {
-                val result = repo.spaces(snapshot, page, size)
-                if (epoch != generation || snapshot != filters) return@launch
-                spaces = PagedUi(
-                    items = if (append) (old.items + result.items.map { it.copy(receivedAtElapsed = SystemClock.elapsedRealtime()) }).distinctBy { it.space.id }
-                        else result.items.map { it.copy(receivedAtElapsed = SystemClock.elapsedRealtime()) },
-                    total = result.total, page = if (keepPages) old.page.coerceAtLeast(1) else page,
-                    receivedAt = SystemClock.elapsedRealtime(), warnings = result.warnings,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
+                val next = old.loadPages(request, batchPages = MAX_SPACE_PAGE_SIZE / PAGE_SIZE, liveRanking = true, id = { it.space.id }) { page, size ->
+                    val result = repo.spaces(snapshot, page, size)
+                    val received = SystemClock.elapsedRealtime()
+                    result.copy(items = result.items.map { it.copy(receivedAtElapsed = received) })
+                }
                 if (epoch == generation && snapshot == filters)
-                    spaces = spaces.copy(loading = false, error = messageFor(failure))
+                    spaces = next.copy(receivedAt = SystemClock.elapsedRealtime())
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                ensureActive()
+                if (epoch == generation && snapshot == filters)
+                    spaces = old.spaceFailure(request, messageFor(failure))
             }
         }
     }
 
-    fun loadMoreSpaces() = refreshSpaces(append = true)
+    fun loadMoreSpaces() = refreshSpaces(LoadPhase.More)
+    fun retrySpaces() = refreshSpaces(spaces.spaceRetryPhase())
 
     internal fun refreshDiscover() {
-        refreshSpaces(keepPages = true)
+        refreshSpaces(LoadPhase.Pull)
         if (recommendationState != RecommendationUi.Idle) requestRoomRecommendation()
     }
 
@@ -238,8 +226,7 @@ class CampusViewModel : ViewModel() {
         publicJob?.cancel()
         detail = DetailUi()
         published = PagedUi()
-        refreshDetail()
-        refreshPublic()
+        refreshDetail(LoadPhase.Initial)
     }
 
     fun backToList() {
@@ -251,46 +238,55 @@ class CampusViewModel : ViewModel() {
         published = PagedUi()
     }
 
-    fun refreshDetail() {
+    fun pullDetail() = refreshDetail(LoadPhase.Pull)
+    fun retryDetail() = refreshDetail(if (detail.card == null) LoadPhase.Initial else LoadPhase.Sync)
+
+    private fun refreshDetail(request: LoadPhase) {
         val id = selectedId ?: return
         val repo = repository ?: return
-        if (detailJob?.isActive == true) return
+        if (!detail.phase.canStart(request) && request != LoadPhase.Sync) return
+        detailJob?.cancel()
         val epoch = generation
-        detail = detail.copy(loading = true, error = null)
+        detail = detail.copy(phase = request, error = detail.error.takeIf { request == LoadPhase.Poll })
         detailJob = scope.launch {
             try {
                 val card = repo.detail(id, filters)
-                if (epoch == generation && selectedId == id)
-                    detail = DetailUi(card, receivedAt = SystemClock.elapsedRealtime())
+                ensureActive()
+                if (epoch != generation || selectedId != id) return@launch
+                detail = DetailUi(card, receivedAt = SystemClock.elapsedRealtime())
+                // 同分修改正文或重新审核不会改变均分，每次轮询都同步已浏览的公开评价。
+                refreshPublic(request)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (epoch == generation && selectedId == id)
-                    detail = detail.copy(loading = false, error = messageFor(failure))
+                ensureActive()
+                if (epoch == generation && selectedId == id) {
+                    detail = detail.copy(phase = LoadPhase.Idle, error = messageFor(failure))
+                    if (request != LoadPhase.Poll) refreshPublic(request)
+                }
             }
         }
     }
 
-    fun refreshPublic(append: Boolean = false) {
+    fun refreshPublic(request: LoadPhase = LoadPhase.Sync) {
         val id = selectedId ?: return
         val repo = repository ?: return
-        if (publicJob?.isActive == true) return
-        if (append && published.items.size >= published.total) return
-        val epoch = generation
         val old = published
-        val page = if (append) old.page + 1 else 1
-        published = published.copy(loading = true, error = null)
+        if (request == LoadPhase.More && !old.hasMore) return
+        if (!old.phase.canStart(request) && request != LoadPhase.Sync && request != LoadPhase.Pull) return
+        publicJob?.cancel()
+        val epoch = generation
+        published = old.copy(phase = request, error = old.error.takeIf { request == LoadPhase.Poll })
         publicJob = scope.launch {
             try {
-                val result = repo.publicReviews(id, page)
-                if (epoch == generation && selectedId == id)
-                    published = PagedUi(
-                        if (append) (old.items + result.items).distinctBy { it.id } else result.items,
-                        result.total, page,
-                    )
+                val next = old.loadPages(request, id = PublicReview::id) { page, _ -> repo.publicReviews(id, page) }
+                if (epoch == generation && selectedId == id) {
+                    published = next
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                ensureActive()
                 if (epoch == generation && selectedId == id)
-                    published = published.copy(loading = false, error = messageFor(failure))
+                    published = old.copy(phase = LoadPhase.Idle, error = messageFor(failure))
             }
         }
     }
@@ -302,30 +298,27 @@ class CampusViewModel : ViewModel() {
         refreshReviews()
     }
 
-    fun refreshReviews(keepPages: Boolean = false, append: Boolean = false) {
+    fun refreshReviews(request: LoadPhase = LoadPhase.Initial) {
         val repo = repository ?: return
-        if (reviewJob?.isActive == true) return
-        if (append && reviews.items.size >= reviews.total) return
+        val old = reviews
+        if (reviewJob?.isActive == true && !old.phase.canStart(request)) return
+        if (request == LoadPhase.More && !old.hasMore) return
+        reviewJob?.cancel()
         val epoch = generation
         val filter = reviewFilter
-        val old = reviews
-        reviews = reviews.copy(loading = true, error = null)
+        reviews = old.copy(phase = request, error = old.error.takeIf { request == LoadPhase.Poll })
         reviewJob = scope.launch {
             try {
-                val targetPage = if (append) old.page + 1 else if (keepPages) old.page.coerceAtLeast(1) else 1
-                val result = if (keepPages) {
-                    val pages = (1..targetPage).map { repo.myReviews(filter, it) }
-                    CampusPage(pages.flatMap { it.items }.distinctBy { it.id }, pages.first().total, targetPage, PAGE_SIZE)
-                } else repo.myReviews(filter, targetPage)
-                if (epoch == generation && filter == reviewFilter)
-                    reviews = PagedUi(
-                        if (append) (old.items + result.items).distinctBy { it.id } else result.items,
-                        result.total, targetPage,
-                    )
+                // 空间停用不会改变评价 ID 或总数，轮询按 ReviewQuery 上限同步全部已浏览页。
+                val next = old.loadPages(request, batchPages = MAX_REVIEW_PAGE_SIZE / PAGE_SIZE, id = MyReview::id) { page, size ->
+                    repo.myReviews(filter, page, size)
+                }
+                if (epoch == generation && filter == reviewFilter) reviews = next
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                ensureActive()
                 if (epoch == generation && filter == reviewFilter)
-                    reviews = reviews.copy(loading = false, error = messageFor(failure))
+                    reviews = old.copy(phase = LoadPhase.Idle, error = messageFor(failure))
             }
         }
     }
@@ -389,9 +382,8 @@ class CampusViewModel : ViewModel() {
                         content = saved.content, busy = false, confirmWithdraw = false,
                         notice = if (withdraw) "评价已撤回，不再公开或参与均分" else "评价已提交，等待审核")
                     reviewJob?.cancel()
-                    refreshReviews(keepPages = true)
-                    refreshDetail()
-                    if (publicJob?.isActive != true) refreshPublic()
+                    refreshReviews(LoadPhase.Sync)
+                    refreshDetail(LoadPhase.Sync)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {

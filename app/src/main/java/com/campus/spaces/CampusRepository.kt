@@ -103,5 +103,6 @@ internal fun parseReview(value: JSONObject) = MyReview(
 private fun <T> parsePage(value: JSONObject, item: (JSONObject) -> T): CampusPage<T> {
     val items = value.getJSONArray("items")
     return CampusPage(List(items.length()) { item(items.getJSONObject(it)) }, value.getInt("total"),
-        value.getInt("page"), value.getInt("pageSize"), value.optJSONArray("warnings")?.strings().orEmpty())
+        value.getInt("page"), value.getInt("pageSize"), value.optJSONArray("warnings")?.strings().orEmpty(),
+        (value.opt("rankingVersion") as? String)?.takeIf { it.isNotBlank() })
 }

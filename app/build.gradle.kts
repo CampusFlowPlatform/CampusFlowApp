@@ -42,12 +42,27 @@ android {
         applicationId = "com.campus"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         manifestPlaceholders["AMAP_ANDROID_KEY"] = amapAndroidKey.get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // 同时提供单架构包和通用包，保持版本号与签名策略一致。
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
+    }
+
+    // APK 内压缩 JNI 库，安装时由系统解压当前设备所需架构。
+    packaging {
+        jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {
@@ -58,9 +73,9 @@ android {
         }
         release {
             buildConfigField("String", "BACKEND_BASE_URL", backendUrl("RELEASE_BACKEND_BASE_URL"))
-            optimization {
-                enable = false
-            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
     compileOptions {

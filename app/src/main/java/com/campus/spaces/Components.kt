@@ -190,7 +190,7 @@ fun LoadingCards() {
 @Composable
 fun StatusMetrics(status: SpaceStatus, elapsed: Long) {
     val peopleValid = status.peopleRecent(elapsed)
-    val noiseValid = status.noiseRecent(elapsed)
+    val latestNoise = status.latestNoise(elapsed)
     val largeText = LocalDensity.current.fontScale > 1.3f
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < CampusLayout.MetricsBreakpoint || largeText
@@ -205,11 +205,16 @@ fun StatusMetrics(status: SpaceStatus, elapsed: Long) {
         }
         val noise: @Composable (Modifier) -> Unit = { modifier ->
             MetricTile(
-                "环境",
-                if (noiseValid) decimal(status.typicalNoise!!) else "—",
-                if (noiseValid) "dB" else if (status.deviceState == "OFFLINE") "离线" else "未知",
+                "环境声音",
+                latestNoise?.let(::noiseScene) ?: when {
+                    status.deviceState == "OFFLINE" -> "设备离线"
+                    status.noiseState == "INVALID" -> "读数异常"
+                    else -> "暂无数据"
+                },
+                latestNoise?.let { "约 ${decimal(it)} dB" }.orEmpty(),
                 CampusSymbol.Sound,
                 modifier,
+                comparison = latestNoise?.let { noiseComparison(it, status.typicalNoise) },
             )
         }
         if (stacked)
@@ -232,6 +237,7 @@ private fun MetricTile(
     unit: String,
     symbol: CampusSymbol,
     modifier: Modifier,
+    comparison: String? = null,
 ) {
     Surface(
         modifier,
@@ -250,7 +256,17 @@ private fun MetricTile(
                 CampusIcon(symbol, Modifier.size(CampusComponents.SmallIcon))
                 Text(label, style = MaterialTheme.typography.labelMedium)
             }
-            Row(
+            if (symbol == CampusSymbol.Sound) {
+                Text(value, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (unit.isNotEmpty()) Text(unit, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                comparison?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(CampusSpacing.ExtraSmall),
             ) {

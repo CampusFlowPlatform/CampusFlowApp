@@ -1,12 +1,8 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# 组合 SDK 的 libapssdk.so 在 JNI_OnLoad 按名称查找定位类，地图还通过反射调用内部实现。
+# 同时保留 com.amap.location、com.amap.api.col 等内部包，不能只保留公开 API。
+-keep class com.amap.** { *; }
+-keep class com.autonavi.** { *; }
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# 当前组合 JAR 未附带这两个内部定位分支引用的类。升级 SDK 时重新核查。
+-dontwarn com.amap.ams.gnss.GnssSoftLocator
+-dontwarn net.jafama.FastMath

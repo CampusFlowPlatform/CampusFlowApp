@@ -8,6 +8,8 @@ import java.util.TimeZone
 import java.net.URLEncoder
 
 const val PAGE_SIZE = 10
+internal const val MAX_SPACE_PAGE_SIZE = 100
+internal const val MAX_REVIEW_PAGE_SIZE = 100
 const val MAX_SPACE_RESULTS = 100
 const val POLL_MILLIS = 5_000L
 val spaceTypes = linkedMapOf("" to "全部类型", "LIBRARY" to "图书馆", "CLASSROOM" to "教室",
@@ -57,6 +59,25 @@ data class Space(
     val allDay: Boolean, val facilities: List<String>, val description: String, val enabled: Boolean = true,
 )
 
+// 与服务端 quietLevel 分界一致。场景仅用于类比音量，不识别声源。
+fun noiseScene(db: Double) = when {
+    db < 45 -> "像安静的房间"
+    db < 55 -> "像窗外的雨声"
+    db < 65 -> "像身边的交谈"
+    db < 75 -> "像繁忙的街道"
+    else -> "像嘈杂的食堂"
+}
+
+fun noiseComparison(db: Double, median: Double?): String? {
+    val baseline = median?.takeIf { it in 0.0..120.0 } ?: return null
+    val difference = db - baseline
+    return when {
+        kotlin.math.abs(difference) < 0.05 -> "与近期持平"
+        difference > 0 -> "比近期高 ${decimal(difference)} dB"
+        else -> "比近期低 ${decimal(-difference)} dB"
+    }
+}
+
 @Immutable
 data class SpaceStatus(
     val capacity: Int, val people: Int?, val occupancy: Double?, val noise: Double?,
@@ -71,6 +92,10 @@ data class SpaceStatus(
         return source == "HARDWARE" && condition == "VALID" && age >= -1 && age <= validitySeconds
     }
     fun peopleRecent(elapsed: Long) = deviceState == "ONLINE" && people != null && recent(peopleUpdatedAt, peopleState, elapsed)
+    // 卡片展示最近一次有效上报，推荐继续使用窗口中位数。
+    fun latestNoise(elapsed: Long) = noise?.takeIf {
+        it in 0.0..120.0 && deviceState == "ONLINE" && recent(noiseUpdatedAt, noiseState, elapsed)
+    }
     fun noiseRecent(elapsed: Long) = deviceState == "ONLINE" &&
         recent(noiseUpdatedAt, noiseState, elapsed) && typicalNoise != null
     fun stale(elapsed: Long) =
@@ -89,7 +114,7 @@ data class SpaceCard(
 )
 
 data class CampusPage<T>(val items: List<T>, val total: Int, val page: Int, val pageSize: Int,
-    val warnings: List<String> = emptyList())
+    val warnings: List<String> = emptyList(), val rankingVersion: String? = null)
 
 @Immutable
 data class PublicReview(val id: Long, val author: String, val environment: Int,

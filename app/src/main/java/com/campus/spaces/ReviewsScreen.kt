@@ -28,12 +28,12 @@ fun ReviewsScreen(model: CampusViewModel, listState: LazyListState) {
                         model.reviews.error == null &&
                         model.reviews.items.isNotEmpty()
                 )
-                    model.refreshReviews(append = true)
+                    model.refreshReviews(LoadPhase.More)
             }
     }
     PullToRefreshBox(
-        isRefreshing = state.loading && state.items.isNotEmpty(),
-        onRefresh = { model.refreshReviews(keepPages = true) },
+        isRefreshing = state.phase == LoadPhase.Pull,
+        onRefresh = { model.refreshReviews(LoadPhase.Pull) },
     ) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -55,10 +55,10 @@ fun ReviewsScreen(model: CampusViewModel, listState: LazyListState) {
             }
             state.error?.let { error ->
                 item {
-                    ErrorPanel(error, { model.refreshReviews(keepPages = true) }, !state.loading)
+                    ErrorPanel(error, { model.refreshReviews(LoadPhase.Sync) }, !state.loading)
                 }
             }
-            if (state.loading && state.items.isEmpty()) item { LoadingCards() }
+            if (state.phase == LoadPhase.Initial) item { LoadingCards() }
             else if (state.items.isEmpty() && state.error == null)
                 item {
                     EmptyPanel(
@@ -130,9 +130,9 @@ fun ReviewsScreen(model: CampusViewModel, listState: LazyListState) {
             if (state.items.isNotEmpty())
                 item {
                     PagingFooter(
-                        state.loading,
-                        state.items.size < state.total,
-                        { model.refreshReviews(append = true) },
+                        state.phase == LoadPhase.More,
+                        state.hasMore,
+                        { model.refreshReviews(LoadPhase.More) },
                     )
                 }
         }

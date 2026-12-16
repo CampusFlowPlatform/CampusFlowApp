@@ -84,7 +84,7 @@ internal object RoomRecommender {
                 highlightTags = listOfNotNull(
                     "空余${freeSeats}座",
                     candidate.facilityTag(match),
-                    candidate.noise?.takeIf { it < QUIET_DB }?.let { "当前${decimal(it)}dB" },
+                    candidate.noise?.takeIf { it < QUIET_DB }?.let(::noiseScene),
                     candidate.rating?.takeIf { it >= 4.0 }?.let { "综合评分${decimal(it)}/5" },
                     "开放中",
                 ).take(MAX_TAGS),
@@ -161,7 +161,7 @@ internal object RoomRecommender {
         }
 
         fun supportingFact(aspect: StudyAspect?): String? = facilityTag(aspect)
-            ?: noise?.takeIf { it < QUIET_DB }?.let { "实测噪声为${decimal(it)}dB" }
+            ?: noise?.takeIf { it < QUIET_DB }?.let { "音量${noiseScene(it)}（约 ${decimal(it)} dB）" }
             ?: rating?.takeIf { it >= 4.0 }?.let { "公开评价综合${decimal(it)}分" }
     }
 

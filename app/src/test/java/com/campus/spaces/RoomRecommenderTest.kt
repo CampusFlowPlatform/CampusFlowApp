@@ -28,7 +28,7 @@ class RoomRecommenderTest {
 
         assertEquals("2", result.recommendedRoomId)
         assertTrue(result.inferredPreferences.isEmpty())
-        assertEquals(listOf("空余32座", "当前35.0dB", "综合评分4.8/5"), result.highlightTags)
+        assertEquals(listOf("空余32座", "像安静的房间", "综合评分4.8/5"), result.highlightTags)
         assertTrue(result.reason.contains("32个空位"))
         assertContract(result)
     }
@@ -46,7 +46,7 @@ class RoomRecommenderTest {
         assertEquals("3", result.recommendedRoomId)
         assertEquals(listOf("避开嘈杂环境"), result.inferredPreferences)
         assertTrue(result.reason.contains("环境安静"))
-        assertTrue(result.reason.contains("52.0dB"))
+        assertTrue(result.reason.contains("像窗外的雨声（约 52.0 dB）"))
         assertContract(result)
     }
 

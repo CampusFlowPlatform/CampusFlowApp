@@ -5,11 +5,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpaceRulesTest {
+    @Test fun noiseReferencesAndChangeUseActualReadings() {
+        assertEquals(listOf("像安静的房间", "像窗外的雨声", "像身边的交谈", "像繁忙的街道", "像嘈杂的食堂"),
+            listOf(44.9, 45.0, 55.0, 65.0, 75.0).map(::noiseScene))
+        assertEquals("比近期高 1.2 dB", noiseComparison(51.2, 50.0))
+        assertEquals("比近期低 1.2 dB", noiseComparison(48.8, 50.0))
+        assertEquals("与近期持平", noiseComparison(50.0, 50.0))
+        assertNull(noiseComparison(50.0, null))
+    }
+
     private fun status(device: String = "ONLINE") = SpaceStatus(
         100, 30, 0.3, 40.0, 39.0, 5, "VALID", "VALID", device,
         "2026-10-14T02:00:00Z", "2026-10-14T02:00:00Z",
         "2026-10-14T02:00:05Z", 15, "HARDWARE",
     )
+
+    @Test fun latestNoiseNeverSubstitutesTheMedian() {
+        assertEquals(40.0, status().latestNoise(0))
+        assertEquals(61.0, status().copy(noise = 61.0, typicalNoise = null).latestNoise(0))
+        assertNull(status().copy(noise = null).latestNoise(0))
+        assertNull(status().copy(noiseState = "INVALID").latestNoise(0))
+        assertNull(status("OFFLINE").latestNoise(0))
+        assertNull(status().latestNoise(11))
+    }
 
     @Test fun staleAndOfflineMetricsAreNeverShownAsFresh() {
         assertTrue(status().peopleRecent(10))
