@@ -24,16 +24,70 @@ internal data class RoomRecommendation(
 
 internal data class RecommendedRoom(
     val room: Space,
+    val snapshot: SpaceCard,
+    val preferences: List<PreferenceEvidence>,
+    val fromProfile: Boolean,
     val recommendation: RoomRecommendation,
-    val validThroughElapsed: Long,
+    val peopleValidThroughElapsed: Long,
+    val noiseValidThroughElapsed: Long?,
+    val maxPeopleSample: Long = parseInstant(snapshot.status.peopleUpdatedAt) ?: Long.MIN_VALUE,
+    val maxNoiseSample: Long = parseInstant(snapshot.status.noiseUpdatedAt) ?: Long.MIN_VALUE,
     val source: String = "综合推荐",
     val details: String = "",
-)
+) {
+    val validThroughElapsed get() = minOf(peopleValidThroughElapsed, noiseValidThroughElapsed ?: Long.MAX_VALUE)
+}
+
+// 只用同一空间更新的服务端快照作废推荐，避免乱序回包和单纯时间戳变化造成闪烁。
+internal fun RecommendedRoom.invalidatedBy(latest: SpaceCard): Boolean {
+    if (room.id != latest.space.id) return false
+    val old = snapshot.status
+    val new = latest.status
+    if ((parseInstant(new.calculatedAt) ?: Long.MAX_VALUE) <
+        (parseInstant(old.calculatedAt) ?: Long.MIN_VALUE)) return false
+    return !latest.openNow || latest.space != room || new.people != old.people ||
+        new.capacity != old.capacity || new.deviceState != old.deviceState ||
+        !new.recent(new.peopleUpdatedAt, new.peopleState, 0) ||
+        new.peopleState != old.peopleState || new.source != old.source ||
+        new.typicalNoise != old.typicalNoise || new.quietLevel != old.quietLevel ||
+        new.noiseState != old.noiseState || latest.summary != snapshot.summary
+}
+
+// 原对象表示忽略旧响应，null 表示需重新排序。按最新采样时间计算剩余寿命，避免轮询续活旧读数。
+internal fun RecommendedRoom.reconcile(latest: SpaceCard, now: Long): RecommendedRoom? {
+    if (room.id != latest.space.id) return this
+    val time = parseInstant(latest.status.calculatedAt) ?: return null
+    val oldTime = parseInstant(snapshot.status.calculatedAt) ?: return null
+    if (time < oldTime) return this
+    if (invalidatedBy(latest)) return null
+    if (time == oldTime) return this
+    val refreshed = RoomRecommender.recommend(listOf(latest), preferences, now, fromProfile) ?: return null
+    if (refreshed.recommendation != recommendation || refreshed.details != details) return null
+    // 两路传感器独立续期。旧采样不能借另一项更新或传输延迟延长寿命。
+    fun deadline(old: String?, new: String?, maximum: Long, limit: Long, next: Long): Long {
+        val delta = (parseInstant(new) ?: return minOf(limit, next)) -
+            (parseInstant(old) ?: return next)
+        // 回退后恢复到历史同一采样不属于新上报，不能放宽已收紧的截止时间。
+        return if ((parseInstant(new) ?: Long.MIN_VALUE) > maximum) next else minOf(limit + minOf(delta, 0L), next)
+    }
+    val before = snapshot.status
+    val after = latest.status
+    return refreshed.copy(
+        maxPeopleSample = maxOf(maxPeopleSample, refreshed.maxPeopleSample),
+        maxNoiseSample = maxOf(maxNoiseSample, refreshed.maxNoiseSample),
+        peopleValidThroughElapsed = deadline(before.peopleUpdatedAt, after.peopleUpdatedAt, maxPeopleSample,
+            peopleValidThroughElapsed, refreshed.peopleValidThroughElapsed),
+        noiseValidThroughElapsed = refreshed.noiseValidThroughElapsed?.let { next ->
+            deadline(before.noiseUpdatedAt, after.noiseUpdatedAt, maxNoiseSample, noiseValidThroughElapsed ?: next, next)
+        },
+    ).takeIf { it.validThroughElapsed >= now }
+}
 
 internal val recommendationRoomTypes = setOf("CLASSROOM", "STUDY_ROOM")
 
 internal object RoomRecommender {
-    private const val QUIET_DB = 55.0
+    // 与后端 quietLevel 一致，4、5 级对应近期典型音量低于 55 dB。
+    private const val MIN_QUIET_LEVEL = 4
     private const val LOW_FREE_RATE = 0.20
     private const val MAX_PREFERENCES = 3
     private const val MAX_TAGS = 3
@@ -67,12 +121,15 @@ internal object RoomRecommender {
         val freeSeats = candidate.freeSeats
         val roomType = spaceTypes[candidate.card.space.type].orEmpty()
         val opening = if (match == null) "这间空间现在开放，当前还有${freeSeats}个空位。"
-            else "看你之前的评价，你在意${match.topic}。这里当前还有${freeSeats}个空位。"
+            else "你在意${match.topic}。这里当前还有${freeSeats}个空位。"
         val withFact = supportingFact?.let { opening.dropLast(1) + "，$it。" }
         val reason = withFact?.takeIf { it.length <= MAX_REASON_LENGTH } ?: opening
 
         return RecommendedRoom(
             room = candidate.card.space,
+            snapshot = candidate.card,
+            preferences = preferences,
+            fromProfile = fromProfile,
             source = when {
                 profile.none { it.aspect.canMatch } -> "综合推荐"
                 fromProfile -> "AI 个性化推荐"
@@ -80,7 +137,7 @@ internal object RoomRecommender {
             },
             details = listOfNotNull(
                 candidate.card.distance.takeIf { it.isFinite() && it >= 0 }?.let { "距你约 ${it.roundToInt()} m" },
-                candidate.noise?.let(::noiseScene) ?: "暂无有效声音读数",
+                candidate.noise?.let { "近期典型音量" + noiseScene(it) } ?: "暂无有效声音读数",
             ).joinToString(" · "),
             recommendation = RoomRecommendation(
                 recommendedRoomId = candidate.card.space.id.toString(),
@@ -97,12 +154,13 @@ internal object RoomRecommender {
                 highlightTags = listOfNotNull(
                     "空余${freeSeats}座",
                     candidate.facilityTag(match),
-                    candidate.noise?.takeIf { it < QUIET_DB }?.let(::noiseScene),
+                    candidate.noise?.takeIf { candidate.supports(StudyAspect.QUIET) }?.let(::noiseScene),
                     candidate.rating?.takeIf { it >= 4.0 }?.let { "综合评分${decimal(it)}/5" },
                     "开放中",
                 ).take(MAX_TAGS),
             ),
-            validThroughElapsed = candidate.validThroughElapsed,
+            peopleValidThroughElapsed = candidate.peopleUntil,
+            noiseValidThroughElapsed = candidate.noiseUntil,
         )
     }
 
@@ -147,10 +205,11 @@ internal object RoomRecommender {
         val freeSeats: Int,
         val noise: Double?,
         val rating: Double?,
-        val validThroughElapsed: Long,
+        val peopleUntil: Long,
+        val noiseUntil: Long?,
     ) {
         val freeRate = freeSeats.toDouble() / card.status.capacity
-        val quietness = noise?.let { ((80.0 - it) / 50.0).coerceIn(0.0, 1.0) }
+        val quietness = noise?.let { card.status.quietLevel }?.let { (it - 1) / 4.0 }
 
         fun fit(aspect: StudyAspect): Double? = when (aspect) {
             StudyAspect.QUIET -> quietness
@@ -159,7 +218,7 @@ internal object RoomRecommender {
         }
 
         fun avoids(aspect: StudyAspect): Boolean? = when (aspect) {
-            StudyAspect.QUIET -> noise?.let { it < QUIET_DB }
+            StudyAspect.QUIET -> noise?.let { card.status.quietLevel }?.let { it >= MIN_QUIET_LEVEL }
             StudyAspect.ROOMINESS -> freeRate >= LOW_FREE_RATE
             else -> aspect.facility?.let { it in card.space.facilities }
         }
@@ -174,9 +233,11 @@ internal object RoomRecommender {
         }
 
         fun supportingFact(aspect: StudyAspect?): String? = facilityTag(aspect)
-            ?: noise?.takeIf { it < QUIET_DB }?.let { "音量${noiseScene(it)}（约 ${decimal(it)} dB）" }
+            ?: noise?.takeIf { supports(StudyAspect.QUIET) }?.let { "近期典型音量${noiseScene(it)}（约 ${decimal(it)} dB）" }
             ?: rating?.takeIf { it >= 4.0 }?.let { "公开评价综合${decimal(it)}分" }
     }
+
+    fun isAvailable(card: SpaceCard, nowElapsed: Long) = card.availableAt(nowElapsed) != null
 
     private fun SpaceCard.availableAt(nowElapsed: Long): AvailableRoom? {
         if (!space.enabled || !openNow || space.type !in recommendationRoomTypes) return null
@@ -186,14 +247,17 @@ internal object RoomRecommender {
         if (peopleUntil < nowElapsed) return null
         val noiseUntil = readingValidThrough(status.noiseUpdatedAt, status.noiseState)
             ?.takeIf { it >= nowElapsed }
-        val noise = status.noise?.takeIf { noiseUntil != null && it.isFinite() && it >= 0.0 }
+        val noise = status.typicalNoise?.takeIf {
+            noiseUntil != null && it in 0.0..120.0 && status.quietLevel in 1..5
+        }
         val ratings = listOfNotNull(summary.environment, summary.facility).filter { it in 1.0..5.0 }
         return AvailableRoom(
             card = this,
             freeSeats = status.capacity - people,
             noise = noise,
             rating = ratings.takeIf { summary.count > 0 && it.isNotEmpty() }?.average(),
-            validThroughElapsed = minOf(peopleUntil, if (noise == null) peopleUntil else checkNotNull(noiseUntil)),
+            peopleUntil = peopleUntil,
+            noiseUntil = noiseUntil.takeIf { noise != null },
         )
     }
 

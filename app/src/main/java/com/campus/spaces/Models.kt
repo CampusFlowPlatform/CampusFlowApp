@@ -114,7 +114,7 @@ data class SpaceCard(
 )
 
 data class CampusPage<T>(val items: List<T>, val total: Int, val page: Int, val pageSize: Int,
-    val warnings: List<String> = emptyList(), val rankingVersion: String? = null)
+    val warnings: List<String> = emptyList(), val rankingVersion: String? = null, val calculatedAt: String? = null)
 
 @Immutable
 data class PublicReview(val id: Long, val author: String, val environment: Int,

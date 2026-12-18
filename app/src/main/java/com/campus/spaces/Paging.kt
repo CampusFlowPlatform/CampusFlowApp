@@ -9,7 +9,7 @@ data class PagedUi<T>(
     val items: List<T> = emptyList(), val total: Int = 0, val page: Int = 0,
     val phase: LoadPhase = LoadPhase.Idle, val error: String? = null,
     val receivedAt: Long = 0, val warnings: List<String> = emptyList(),
-    val retryMore: Boolean = false,
+    val retryMore: Boolean = false, val calculatedAtMillis: Long? = null,
 ) {
     val loading get() = phase != LoadPhase.Idle
     val hasMore get() = page * PAGE_SIZE < total
@@ -53,6 +53,7 @@ internal suspend fun <T> PagedUi<T>.loadPages(
     val rows = if (reuse) items.toMutableList() else mutableListOf()
     val notices = linkedSetOf<String>()
     var count = -1
+    var earliest: Long? = null
     var rankingVersion: String? = null
     do {
         currentCoroutineContext().ensureActive()
@@ -64,6 +65,9 @@ internal suspend fun <T> PagedUi<T>.loadPages(
             error("空间数量已变化，请刷新重试")
         // 只有跨请求拼接才要求版本。单批仍兼容未升级的服务端。
         if (liveRanking) {
+            // 完整集合只有在所有分页都晚于推荐时才能证明空间已移除，空页也保留时间。
+            val time = parseInstant(result.calculatedAt)
+            earliest = if (offset == 0) time else earliest?.let { prior -> time?.let { minOf(prior, it) } }
             if (offset == 0) rankingVersion = result.rankingVersion
             else if (rankingVersion.isNullOrBlank() || rankingVersion != result.rankingVersion)
                 error("无法确认空间排序一致，请重试")
@@ -78,7 +82,7 @@ internal suspend fun <T> PagedUi<T>.loadPages(
     // 跨批次排序漂移时保留上次完整列表与页码，由下次轮询或用户重试恢复。
     if (liveRanking && unique.size != minOf(target * PAGE_SIZE, count))
         error("空间排序已变化，请刷新重试")
-    val next = PagedUi(unique, count, minOf(offset, lastPage), warnings = notices.toList())
+    val next = PagedUi(unique, count, minOf(offset, lastPage), warnings = notices.toList(), calculatedAtMillis = earliest)
     return if (liveRanking && request == LoadPhase.Poll && retryMore && next.hasMore)
         next.copy(error = error, retryMore = true) else next
 }

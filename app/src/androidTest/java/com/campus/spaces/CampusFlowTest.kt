@@ -8,6 +8,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CampusFlowTest {
+    // 使用设备私有验收账号和真实搜索起点，不写入评价或触发模型生成。
+    @Test fun authorizedProfileRecommendsAvailableRoom() = runBlocking {
+        val args = androidx.test.platform.app.InstrumentationRegistry.getArguments()
+        val lat = args.getString("latitude")?.toDoubleOrNull()
+        val lon = args.getString("longitude")?.toDoubleOrNull()
+        org.junit.Assume.assumeTrue("需传入验收地点经纬度", lat != null && lon != null)
+        val repo = HttpCampusRepository(RealBackendSession.client("USER"))
+        val filters = SpaceFilters(latitude = lat, longitude = lon)
+        assertTrue("验收账号没有可匹配画像", repo.studyPreferences().any { it.aspect.canMatch })
+        val result = checkNotNull(repo.loadRoomRecommendation(filters)) { "没有可推荐的实时空间" }
+        assertEquals("AI 个性化推荐", result.source)
+        val detail = repo.detail(result.room.id, filters)
+        assertEquals(result.room.id, detail.space.id)
+        assertFalse("推荐与详情状态发生变化", result.invalidatedBy(detail))
+    }
+
     @Test fun myReviewsUseBackendPaginationWithoutInventedRows() = runBlocking {
         val client = RealBackendSession.client("USER")
         val first = JSONObject(client.api("/user/reviews?page=1&pageSize=10"))
