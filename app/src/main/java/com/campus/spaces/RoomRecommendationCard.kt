@@ -84,9 +84,17 @@ internal fun RoomRecommendationCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "匹配度 ${recommendation.matchScore}/100",
+                            "${visible.result.source} · 匹配度 ${recommendation.matchScore}%",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelMedium,
+                        )
+                        Text(
+                            visible.result.details,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             recommendation.reason,

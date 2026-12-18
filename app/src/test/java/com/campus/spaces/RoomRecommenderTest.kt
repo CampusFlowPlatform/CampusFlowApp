@@ -112,7 +112,10 @@ class RoomRecommenderTest {
         val modelProfile = listOf(PreferenceEvidence(StudyAspect.POWER, liking = 0, aversion = 5))
 
         assertEquals("1", recommend(candidates).recommendedRoomId)
-        val result = checkNotNull(RoomRecommender.recommend(candidates, modelProfile, nowElapsed = 1_000)).recommendation
+        val ranked = checkNotNull(RoomRecommender.recommend(candidates, modelProfile, 1_000, true))
+        assertEquals("AI 个性化推荐", ranked.source)
+        assertTrue(ranked.details.contains("100 m"))
+        val result = ranked.recommendation
         assertEquals("2", result.recommendedRoomId)
         assertTrue(result.highlightTags.containsAll(listOf("配有插座", "空余24座")))
         assertContract(result)

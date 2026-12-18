@@ -13,7 +13,10 @@ internal val SpaceFilters.allowsRoomRecommendation: Boolean
 
 internal suspend fun CampusRepository.loadRoomRecommendation(filters: SpaceFilters): RecommendedRoom? =
     withContext(Dispatchers.Default) {
-        val preferences = resolvePreferences(::studyPreferences) {
+        var fromProfile = false
+        val preferences = resolvePreferences({
+            studyPreferences().also { fromProfile = it.any { item -> item.aspect.canMatch } }
+        }) {
             myReviews("", 1, MAX_SPACE_RESULTS).items
         }
         val types = if (filters.type.isEmpty()) recommendationRoomTypes else setOf(filters.type)
@@ -29,7 +32,7 @@ internal suspend fun CampusRepository.loadRoomRecommendation(filters: SpaceFilte
                 }
             }.awaitAll().flatten().distinctBy { it.space.id }
         }
-        RoomRecommender.recommend(candidates, preferences, SystemClock.elapsedRealtime())
+        RoomRecommender.recommend(candidates, preferences, SystemClock.elapsedRealtime(), fromProfile)
     }
 
 internal suspend fun resolvePreferences(
@@ -40,7 +43,11 @@ internal suspend fun resolvePreferences(
     val profile = try {
         loadProfile()
     } catch (failure: ApiFailure) {
-        if (failure.status != 404) throw failure
+        if (failure.status in listOf(401, 403)) throw failure
+        emptyList()
+    } catch (_: java.io.IOException) {
+        emptyList()
+    } catch (_: org.json.JSONException) {
         emptyList()
     }
     // 兼容未部署、未生成及关闭画像的环境，只读取最近一页评价。

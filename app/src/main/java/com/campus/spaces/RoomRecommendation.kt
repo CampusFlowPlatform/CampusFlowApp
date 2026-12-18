@@ -26,6 +26,8 @@ internal data class RecommendedRoom(
     val room: Space,
     val recommendation: RoomRecommendation,
     val validThroughElapsed: Long,
+    val source: String = "综合推荐",
+    val details: String = "",
 )
 
 internal val recommendationRoomTypes = setOf("CLASSROOM", "STUDY_ROOM")
@@ -42,6 +44,7 @@ internal object RoomRecommender {
         candidates: List<SpaceCard>,
         preferences: List<PreferenceEvidence>,
         nowElapsed: Long,
+        fromProfile: Boolean = false,
     ): RecommendedRoom? {
         val profile = preferences
             .sortedWith(compareByDescending<PreferenceEvidence> { it.weight }.thenByDescending { it.aversion })
@@ -54,6 +57,7 @@ internal object RoomRecommender {
                 compareBy<RankedRoom> { it.avoidanceCost }
                     .thenBy { it.unknownRisk }
                     .thenByDescending { it.score }
+                    .thenBy { it.candidate.card.distance.takeIf { d -> d.isFinite() && d >= 0 } ?: Double.MAX_VALUE }
                     .thenBy { it.candidate.card.space.id },
             ) ?: return null
 
@@ -69,6 +73,15 @@ internal object RoomRecommender {
 
         return RecommendedRoom(
             room = candidate.card.space,
+            source = when {
+                profile.none { it.aspect.canMatch } -> "综合推荐"
+                fromProfile -> "AI 个性化推荐"
+                else -> "本地个性化推荐"
+            },
+            details = listOfNotNull(
+                candidate.card.distance.takeIf { it.isFinite() && it >= 0 }?.let { "距你约 ${it.roundToInt()} m" },
+                candidate.noise?.let(::noiseScene) ?: "暂无有效声音读数",
+            ).joinToString(" · "),
             recommendation = RoomRecommendation(
                 recommendedRoomId = candidate.card.space.id.toString(),
                 matchScore = (best.score * 100).roundToInt().coerceIn(0, 100),
